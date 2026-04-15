@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>匹克球計分器 Pro 2026</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            background-color: #020617;
+            color: #f8fafc;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+            touch-action: none;
+        }
+        .court-container {
+            perspective: 1200px;
+        }
+        .court-3d {
+            transform: rotateX(38deg);
+            transform-style: preserve-3d;
+            box-shadow: 
+                0 1px 0 #0f4a26, 0 2px 0 #0f4a26, 0 3px 0 #0f4a26, 
+                0 4px 0 #0f4a26, 0 5px 0 #0f4a26, 0 6px 0 #0f4a26,
+                0 30px 50px -15px rgba(0,0,0,0.8);
+            transition: all 0.5s ease-out;
+        }
+        .translate-z-8 { transform: translateZ(8px); }
+        .translate-z-16 { transform: translateZ(16px); }
+        @keyframes bounce-slow {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+        .animate-bounce-slow {
+            animation: bounce-slow 2s infinite;
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 flex flex-col">
+
+    <div id="app" class="flex-1 flex flex-col"></div>
+
+    <script>
+        // 狀態管理
+        let state = {
+            scores: [0, 0],
+            servingTeam: null, // 0 or 1
+            history: [],
+            isGameStarted: false,
+            targetScore: 11,
+            winner: null
+        };
+
+        // 語音播報
+        function speak(text) {
+            window.speechSynthesis.cancel();
+            setTimeout(() => {
+                const utter = new SpeechSynthesisUtterance(text);
+                utter.lang = 'zh-HK';
+                utter.rate = 0.9;
+                window.speechSynthesis.speak(utter);
+            }, 300);
+        }
+
+        function vibrate() {
+            if (navigator.vibrate) navigator.vibrate(60);
+        }
+
+        // 邏輯處理
+        function startGame(teamIdx) {
+            vibrate();
+            state.servingTeam = teamIdx;
+            state.isGameStarted = true;
+            state.winner = null;
+            render();
+            speak(`比賽開始，目標 ${state.targetScore} 分，需領先兩分。Team ${teamIdx === 0 ? 'A' : 'B'} 先發球`);
+        }
+
+        function handleScore(teamIdx) {
+            if (state.winner !== null) return;
+            vibrate();
+            
+            // 存入紀錄以供撤銷
+            state.history.push({
+                scores: [...state.scores],
+                servingTeam: state.servingTeam
+            });
+
+            state.scores[teamIdx]++;
+            
+            const opponentIdx = teamIdx === 0 ? 1 : 0;
+            const myScore = state.scores[teamIdx];
+            const opScore = state.scores[opponentIdx];
+
+            // 獲勝判定
+            if (myScore >= state.targetScore && (myScore - opScore >= 2)) {
+                state.winner = teamIdx;
+                render();
+                // 修改：獲勝時先報領先分，後報落後分
+                speak(`比賽結束，比分 ${myScore} 比 ${opScore}。恭喜 Team ${teamIdx === 0 ? 'A' : 'B'} 勝出。`);
+                return;
+            }
+
+            // 換發球邏輯
+            let sideOut = false;
+            if (state.servingTeam !== teamIdx) {
+                state.servingTeam = teamIdx;
+                sideOut = true;
+            }
+
+            render();
+
+            let msg = sideOut ? "換發球，" : "";
+            if (state.scores[0] >= state.targetScore - 1 && state.scores[1] >= state.targetScore - 1 && Math.abs(state.scores[0] - state.scores[1]) < 2) {
+                msg += `平分拉鋸，${state.servingTeam === 0 ? state.scores[0] : state.scores[1]} 比 ${state.servingTeam === 0 ? state.scores[1] : state.scores[0]}`;
+            } else {
+                msg += state.servingTeam === 0 ? `${state.scores[0]} 比 ${state.scores[1]}` : `${state.scores[1]} 比 ${state.scores[0]}`;
+            }
+            speak(msg);
+        }
+
+        function undo() {
+            if (state.history.length > 0 && state.winner === null) {
+                const last = state.history.pop();
+                state.scores = last.scores;
+                state.servingTeam = last.servingTeam;
+                render();
+                speak("撤銷");
+            }
+        }
+
+        function resetGame() {
+            vibrate();
+            state = {
+                scores: [0, 0],
+                servingTeam: null,
+                history: [],
+                isGameStarted: false,
+                targetScore: 11,
+                winner: null
+            };
+            render();
+            speak("比賽已重設");
+        }
+
+        // UI 渲染
+        function render() {
+            const app = document.getElementById('app');
+            
+            if (!state.isGameStarted) {
+                app.innerHTML = renderStartMenu();
+            } else {
+                app.innerHTML = renderScoreBoard();
+            }
+            lucide.createIcons();
+        }
+
+        function renderStartMenu() {
+            return `
+                <div class="flex-1 flex flex-col items-center justify-center fade-in">
+                    <div class="w-full max-w-lg">
+                        <div class="text-center mb-6">
+                            <div class="w-16 h-16 bg-yellow-400 rounded-full mx-auto mb-4 flex items-center justify-center shadow-xl">
+                                <i data-lucide="trophy" class="text-slate-900 w-8 h-8"></i>
+                            </div>
+                            <h1 class="text-6xl font-black text-white mb-2 italic uppercase">Pickleball</h1>
+                            <p class="text-slate-500 text-[10px] font-black tracking-[0.2em] uppercase">Professional Scorer Pro</p>
+                        </div>
+
+                        <div class="mb-8 px-4 text-center">
+                            <p class="text-xs font-bold text-slate-400 mb-4 tracking-widest uppercase">選擇比賽分數</p>
+                            <div class="flex flex-wrap justify-center gap-2">
+                                ${[7, 9, 11, 15, 21].map(n => `
+                                    <button onclick="state.targetScore=${n}; render();" class="min-w-[60px] flex-1 py-3 rounded-2xl font-black text-lg border-2 transition-all ${state.targetScore === n ? 'bg-yellow-400 text-slate-900 border-yellow-400 scale-105' : 'bg-slate-900 text-slate-500 border-slate-800 opacity-60'}">
+                                        ${n}
+                                    </button>
+                                `).join('')}
+                            </div>
+                        </div>
+
+                        <p class="text-center text-xs font-bold text-slate-400 mb-4 tracking-widest uppercase">選擇先發球隊伍</p>
+                        <div class="grid grid-cols-2 gap-6 w-full px-4">
+                            <button onclick="startGame(0)" class="bg-blue-600 aspect-[4/5] rounded-[2.5rem] flex flex-col items-center justify-center shadow-2xl active:scale-95 border-4 border-transparent">
+                                <span class="text-2xl font-black text-white">TEAM A</span>
+                                <div class="mt-4 px-4 py-1.5 bg-blue-500/30 rounded-full text-[10px] font-bold text-blue-100">左側</div>
+                            </button>
+                            <button onclick="startGame(1)" class="bg-red-600 aspect-[4/5] rounded-[2.5rem] flex flex-col items-center justify-center shadow-2xl active:scale-95 border-4 border-transparent">
+                                <span class="text-2xl font-black text-white">TEAM B</span>
+                                <div class="mt-4 px-4 py-1.5 bg-red-500/30 rounded-full text-[10px] font-bold text-red-100">右側</div>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderScoreBoard() {
+            const isDuece = Math.abs(state.scores[0] - state.scores[1]) < 2 && Math.max(...state.scores) >= state.targetScore - 1;
+            const progress = Math.min((Math.max(...state.scores) / state.targetScore) * 100, 95);
+
+            return `
+                <div class="flex-1 flex flex-col max-w-2xl mx-auto w-full">
+                    <!-- Header -->
+                    <div class="flex justify-between items-center mb-0 px-2 relative z-50">
+                        <div class="flex items-center gap-2">
+                            <div class="w-2 h-2 rounded-full ${isDuece ? 'bg-red-500' : 'bg-yellow-500'}"></div>
+                            <span class="text-[10px] font-black text-slate-500 tracking-widest uppercase">
+                                ${isDuece ? '平分拉鋸 (需領先 2 分)' : '目標分數: ' + state.targetScore + ' 分'}
+                            </span>
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="undo()" class="p-2 bg-slate-900 border border-slate-800 rounded-lg"><i data-lucide="undo-2" size="18" class="text-slate-400"></i></button>
+                            <button onclick="if(confirm('確定重設？')) resetGame()" class="p-2 bg-slate-900 border border-slate-800 rounded-lg"><i data-lucide="rotate-ccw" size="18" class="text-slate-400"></i></button>
+                        </div>
+                    </div>
+
+                    <!-- 3D Court View -->
+                    <div class="court-container w-full flex justify-center py-8 px-4">
+                        <div class="court-3d aspect-[20/10] w-full bg-[#166534] border-[6px] border-white rounded-sm flex relative">
+                            <!-- Left Half -->
+                            <div class="flex-1 flex border-r-2 border-white/50">
+                                <div class="flex-[0.65] grid grid-rows-2">
+                                    <div class="border-b border-white flex items-center justify-center ${state.servingTeam === 0 && state.scores[0]%2!==0 ? 'bg-yellow-400/30 border-2 border-yellow-400' : ''}">
+                                        <span class="text-[10px] text-white/20 font-black">${state.servingTeam===0 && state.scores[0]%2!==0 ? '發球' : '單'}</span>
+                                    </div>
+                                    <div class="flex items-center justify-center ${state.servingTeam === 0 && state.scores[0]%2===0 ? 'bg-yellow-400/30 border-2 border-yellow-400' : ''}">
+                                        <span class="text-[10px] text-white/20 font-black">${state.servingTeam===0 && state.scores[0]%2===0 ? '發球' : '雙'}</span>
+                                    </div>
+                                </div>
+                                <div class="flex-[0.35] bg-sky-500/60 flex items-center justify-center"><span class="text-[8px] -rotate-90 font-black">KITCHEN</span></div>
+                            </div>
+                            <!-- Right Half -->
+                            <div class="flex-1 flex flex-row-reverse">
+                                <div class="flex-[0.65] grid grid-rows-2">
+                                    <div class="border-b border-white flex items-center justify-center ${state.servingTeam === 1 && state.scores[1]%2!==0 ? 'bg-yellow-400/30 border-2 border-yellow-400' : ''}">
+                                        <span class="text-[10px] text-white/20 font-black">${state.servingTeam===1 && state.scores[1]%2!==0 ? '發球' : '單'}</span>
+                                    </div>
+                                    <div class="flex items-center justify-center ${state.servingTeam === 1 && state.scores[1]%2===0 ? 'bg-yellow-400/30 border-2 border-yellow-400' : ''}">
+                                        <span class="text-[10px] text-white/20 font-black">${state.servingTeam===1 && state.scores[1]%2===0 ? '發球' : '雙'}</span>
+                                    </div>
+                                </div>
+                                <div class="flex-[0.35] bg-sky-500/60 flex items-center justify-center"><span class="text-[8px] rotate-90 font-black">KITCHEN</span></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Score Buttons -->
+                    <div class="grid grid-cols-2 gap-4 h-[160px] mb-6">
+                        <button onclick="handleScore(0)" class="bg-blue-600 rounded-[2rem] flex flex-col items-center justify-center shadow-lg active:translate-y-1 relative border-b-8 border-blue-900">
+                            <span class="text-xs font-black text-blue-100 mb-1">TEAM A</span>
+                            <span class="text-6xl font-black text-white">${state.scores[0]}</span>
+                            ${state.servingTeam === 0 ? '<div class="absolute top-4 right-4 bg-yellow-400 text-slate-900 text-[8px] font-black px-2 py-0.5 rounded-full">SERVING</div>' : ''}
+                        </button>
+                        <button onclick="handleScore(1)" class="bg-red-600 rounded-[2rem] flex flex-col items-center justify-center shadow-lg active:translate-y-1 relative border-b-8 border-red-900">
+                            <span class="text-xs font-black text-red-100 mb-1">TEAM B</span>
+                            <span class="text-6xl font-black text-white">${state.scores[1]}</span>
+                            ${state.servingTeam === 1 ? '<div class="absolute top-4 right-4 bg-yellow-400 text-slate-900 text-[8px] font-black px-2 py-0.5 rounded-full">SERVING</div>' : ''}
+                        </button>
+                    </div>
+
+                    <!-- Info Cards -->
+                    <div class="grid grid-cols-3 gap-3 mb-6">
+                        <div class="bg-slate-900/60 p-3 rounded-2xl border border-slate-800 text-center">
+                            <span class="text-[8px] text-slate-500 block mb-1">發球隊伍</span>
+                            <span class="text-xs font-black ${state.servingTeam === 0 ? 'text-blue-400' : 'text-red-400'}">TEAM ${state.servingTeam === 0 ? 'A' : 'B'}</span>
+                        </div>
+                        <div class="bg-slate-900/60 p-3 rounded-2xl border border-slate-800 text-center">
+                            <span class="text-[8px] text-slate-500 block mb-1">發球位置</span>
+                            <span class="text-xs font-black text-yellow-400">${state.scores[state.servingTeam] % 2 === 0 ? '右/雙' : '左/單'}</span>
+                        </div>
+                        <div class="bg-slate-900/60 p-3 rounded-2xl border border-slate-800 flex flex-col items-center">
+                            <span class="text-[8px] text-slate-500 block mb-1">目標進度</span>
+                            <div class="w-full bg-slate-800 h-1.5 rounded-full mt-1 overflow-hidden">
+                                <div class="h-full bg-yellow-400 transition-all duration-500" style="width: ${progress}%"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    ${state.winner !== null ? renderWinnerOverlay() : ''}
+                </div>
+            `;
+        }
+
+        function renderWinnerOverlay() {
+            return `
+                <div class="fixed inset-0 z-[100] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-6">
+                    <div class="bg-slate-900 border-4 border-yellow-400 rounded-[3rem] p-8 w-full max-w-sm text-center shadow-2xl">
+                        <i data-lucide="party-popper" class="w-16 h-16 text-yellow-400 mx-auto mb-4 animate-bounce"></i>
+                        <h2 class="text-4xl font-black mb-2 italic text-white uppercase tracking-tighter">WINNER!</h2>
+                        <div class="text-2xl font-black mb-4 ${state.winner === 0 ? 'text-blue-500' : 'text-red-500'}">TEAM ${state.winner === 0 ? 'A' : 'B'}</div>
+                        <div class="text-5xl font-black text-white mb-8">${Math.max(...state.scores)} - ${Math.min(...state.scores)}</div>
+                        <button onclick="resetGame()" class="w-full py-4 bg-yellow-400 text-slate-900 rounded-2xl font-black text-lg">返回主選單</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        // 初始化
+        window.onload = () => {
+            render();
+        };
+    </script>
+</body>
+</html>
